@@ -33,46 +33,19 @@ test("does not expose a mutable archive-wide state or generic persistence API", 
 	assert.equal(runtime.capture(), undefined);
 });
 
-test("keeps a newer toast visible until its own dismissal timer fires", () => {
-	applicationStore.send({ type: "toast/changed", state: { message: "", visible: false } });
-	const timers: Array<{ callback: () => void; delayMs: number; cancelled: boolean }> = [];
-	const runtime = createAppRuntime({
-		scheduleToastDismissal: (callback, delayMs) => {
-			const timer = { callback, delayMs, cancelled: false };
-			timers.push(timer);
-			return () => { timer.cancelled = true; };
-		}
-	});
+test("keeps the newest toast visible for its full duration, even after a cancelled unload", t => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const runtime = createAppRuntime();
 
 	runtime.showToast("first message");
-	runtime.showToast("newer message");
-
-	assert.equal(timers.length, 2);
-	assert.equal(timers[0].delayMs, 2_600);
-	assert.equal(timers[1].delayMs, 2_600);
-	assert.equal(timers[0].cancelled, true);
-	assert.deepEqual(applicationStore.select(selectToast), { message: "newer message", visible: true });
-
-	// A cancelled timer can still have a callback already queued by the browser.
-	timers[0].callback();
-	assert.deepEqual(applicationStore.select(selectToast), { message: "newer message", visible: true });
-
-	timers[1].callback();
-	assert.deepEqual(applicationStore.select(selectToast), { message: "", visible: false });
-});
-
-test("cancels the active toast timer when unloading begins", () => {
-	applicationStore.send({ type: "toast/changed", state: { message: "", visible: false } });
-	let cancelled = false;
-	const runtime = createAppRuntime({
-		scheduleToastDismissal: () => () => { cancelled = true; }
-	});
-
-	runtime.showToast("closing");
+	t.mock.timers.tick(2_000);
 	runtime.beginUnload();
+	runtime.showToast("newer message");
+	t.mock.timers.tick(2_599);
+	assert.deepEqual(applicationStore.select(selectToast), { message: "newer message", visible: true });
 
-	assert.equal(cancelled, true);
-	applicationStore.send({ type: "toast/changed", state: { message: "", visible: false } });
+	t.mock.timers.tick(1);
+	assert.deepEqual(applicationStore.select(selectToast), { message: "", visible: false });
 });
 
 test("hydrates the active capture through archive reads and named commands", async () => {
