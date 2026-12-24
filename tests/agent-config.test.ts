@@ -36,7 +36,7 @@ test("generates Claude Code CLI command", () => {
 	);
 });
 
-test("generates Cursor / Windsurf MCP config", () => {
+test("generates Cursor MCP config", () => {
 	assert.equal(
 		createCursorMcpConfig("http://127.0.0.1:4174/mcp"),
 		`{
