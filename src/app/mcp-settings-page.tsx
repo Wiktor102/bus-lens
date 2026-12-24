@@ -1,45 +1,58 @@
 import { useState } from "react";
-import { Check, ChevronDown, ChevronRight, Copy, Radio, ShieldCheck } from "lucide-react";
+import { Bot, Check, Copy, Radio, ShieldCheck } from "lucide-react";
 import { useArchiveCommands, useProjects } from "../data/archive-react";
 import { useMcpProjectMutationPending, useMcpStatus, useSetMcpAgentNotes, useSetMcpProject } from "../data/mcp-react";
 import { orderedProjectOptions } from "../features/projects/projects-model";
 import type { ProjectSummary } from "../persistence/archive-client";
-import { createClaudeMcpConfig, createCodexMcpConfig, resolveMcpEndpoint } from "./agent-config";
+import {
+	createClaudeCliCommand,
+	createClaudeMcpConfig,
+	createCodexMcpConfig,
+	createCursorMcpConfig,
+	resolveMcpEndpoint
+} from "./agent-config";
 import { McpRecentlyUsedError, type AgentAccessStatus } from "./mcp-access";
 import { McpRetargetDialog } from "./mcp-retarget-dialog";
 
 export const MCP_SETTINGS_PATH = "/settings/mcp";
 export type { AgentAccessStatus } from "./mcp-access";
-type ConfigName = "codex" | "claude";
 
-function AgentConfigCard({ codexConfig, claudeConfig }: { codexConfig: string; claudeConfig: string }) {
-	const [copied, setCopied] = useState<ConfigName | null>(null);
-	const [expanded, setExpanded] = useState(false);
-	const configs = [
-		{ name: "codex" as const, label: "Codex", value: codexConfig },
-		{ name: "claude" as const, label: "Claude Code", value: claudeConfig }
-	];
-	const copyConfig = async (name: ConfigName, value: string): Promise<void> => {
+const AGENT_CLIENTS = [
+	{ id: "claude-cli", label: "Claude Code (command)", destination: "Run in a terminal", createConfig: createClaudeCliCommand },
+	{ id: "claude-json", label: "Claude Code (project file)", destination: "Add to .mcp.json in the project root", createConfig: createClaudeMcpConfig },
+	{ id: "codex", label: "Codex", destination: "Add to ~/.codex/config.toml", createConfig: createCodexMcpConfig },
+	{ id: "cursor", label: "Cursor", destination: "Add to .cursor/mcp.json", createConfig: createCursorMcpConfig }
+] as const;
+
+function CopyButton({ text, label }: { text: string; label: string }) {
+	const [copied, setCopied] = useState(false);
+	const copy = async (): Promise<void> => {
 		try {
-			await navigator.clipboard.writeText(value);
-			setCopied(name);
-			window.setTimeout(() => setCopied(current => current === name ? null : current), 1600);
+			await navigator.clipboard.writeText(text);
+			setCopied(true);
+			window.setTimeout(() => setCopied(false), 1600);
 		} catch {
-			setCopied(null);
+			setCopied(false);
 		}
 	};
+	return <button className="btn btn-secondary mcp-copy" type="button" onClick={() => { void copy(); }}>{copied ? <><Check aria-hidden="true" /> Copied</> : <><Copy aria-hidden="true" /> {label}</>}</button>;
+}
+
+function AgentSetup({ endpoint }: { endpoint: string }) {
+	const [clientId, setClientId] = useState<string>(AGENT_CLIENTS[0].id);
+	const client = AGENT_CLIENTS.find(option => option.id === clientId) ?? AGENT_CLIENTS[0];
+	const config = client.createConfig(endpoint);
 	return (
-		<section className="mcp-settings-section agent-config-card" aria-labelledby="agentConfigTitle">
-			<button className="agent-config-toggle" type="button" aria-expanded={expanded} aria-controls="agentConfigContent" onClick={() => setExpanded(current => !current)}>
-				<span className="mcp-section-heading"><span className="mcp-section-icon" aria-hidden="true"><Copy /></span><span><strong id="agentConfigTitle">Connect an agent</strong><small>Copy the endpoint config once. Project changes happen here in Bus Lens.</small></span></span>
-				<span className="agent-config-chevron" aria-hidden="true">{expanded ? <ChevronDown /> : <ChevronRight />}</span>
-			</button>
-			{expanded ? <div id="agentConfigContent" className="agent-config-content">
-				{configs.map(config => <div className="agent-config-option" key={config.name}>
-					<header><strong>{config.label}</strong><button className="btn btn-secondary" type="button" onClick={() => { void copyConfig(config.name, config.value); }}>{copied === config.name ? <><Check aria-hidden="true" /> Copied</> : <><Copy aria-hidden="true" /> Copy</>}</button></header>
-					<pre>{config.value}</pre>
-				</div>)}
-			</div> : null}
+		<section className="mcp-settings-section" aria-labelledby="agentConfigTitle">
+			<div className="mcp-section-heading"><span className="mcp-section-icon" aria-hidden="true"><Bot /></span><span><strong id="agentConfigTitle">Connect an agent</strong><small>Set this up once. Project changes happen here in Bus Lens.</small></span></div>
+			<div className="mcp-setup-controls">
+				<label><span>Client</span><select value={client.id} onChange={event => { const nextId = event.currentTarget.value; setClientId(nextId); }}>
+					{AGENT_CLIENTS.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
+				</select></label>
+				<CopyButton key={client.id} text={config} label="Copy" />
+			</div>
+			<small className="mcp-setup-destination">{client.destination}</small>
+			<pre className="mcp-setup-config">{config}</pre>
 		</section>
 	);
 }
@@ -48,7 +61,10 @@ function relativeTime(value: string): string {
 	const seconds = Math.max(0, Math.round((Date.now() - Date.parse(value)) / 1000));
 	if (seconds < 5) return "just now";
 	if (seconds < 60) return `${seconds}s ago`;
-	return `${Math.round(seconds / 60)}m ago`;
+	const minutes = Math.round(seconds / 60);
+	if (minutes < 60) return `${minutes}m ago`;
+	const hours = Math.round(minutes / 60);
+	return hours < 24 ? `${hours}h ago` : `${Math.round(hours / 24)}d ago`;
 }
 
 function ProjectRouting({ projects, status, busy, onSelect }: { projects: readonly ProjectSummary[]; status: AgentAccessStatus; busy: boolean; onSelect: (project: ProjectSummary) => void }) {
@@ -83,6 +99,10 @@ function AgentAccessPanel() {
 	const activeProjectId = commands.activeProjectId() ?? "default";
 	const activeProject = projects.find(project => project.id === activeProjectId);
 	const endpoint = resolveMcpEndpoint(status?.endpoint, window.location.origin);
+	const mismatchedProject = status && activeProject && activeProject.id !== status.project.id ? activeProject : null;
+	const checking = statusQuery.isPending;
+	const running = status?.status === "running";
+	const stateLabel = running ? "Running" : status ? "Stopped" : checking ? "Checking" : "Unavailable";
 	const changeProject = async (project: ProjectSummary, force: boolean): Promise<void> => {
 		setError(null);
 		try {
@@ -104,10 +124,17 @@ function AgentAccessPanel() {
 		}
 	};
 	return <>
-		<section className={`mcp-state-card ${status ? "running" : "offline"}`.trim()}>
-			<div className="mcp-state-signal"><span aria-hidden="true" /><small>{status ? "Running" : "Unavailable"}</small></div>
-			<div><span className="eyebrow">Global MCP endpoint</span><h2>{status?.project.name ?? "No project status"}</h2><p>{status ? "All MCP requests are routed to this project." : "Bus Lens could not read the MCP service status."}</p></div>
-			{status && activeProject && activeProject.id !== status.project.id ? <button className="btn btn-warning" type="button" disabled={busy} onClick={() => { void changeProject(activeProject, false); }}>Use this project</button> : null}
+		<section className={`mcp-state-card ${running ? "running" : checking ? "checking" : "offline"}`}>
+			<div className="mcp-state-signal"><span aria-hidden="true" /><small>{stateLabel}</small></div>
+			<div>
+				<span className="eyebrow">Global MCP endpoint</span>
+				<h2>{status?.project.name ?? (checking ? "Checking status" : "No project status")}</h2>
+				{mismatchedProject ? <p>Bus Lens has <strong>{mismatchedProject.name}</strong> open, but MCP requests go to <strong>{status?.project.name}</strong>.</p>
+					: status ? <p>All MCP requests are routed to this project.</p>
+					: checking ? null : <p>Bus Lens could not read the MCP service status.</p>}
+				{status ? <div className="mcp-endpoint"><code>{endpoint}</code><CopyButton text={endpoint} label="Copy URL" /></div> : null}
+			</div>
+			{mismatchedProject ? <button className="btn btn-warning" type="button" disabled={busy} onClick={() => { void changeProject(mismatchedProject, false); }}>Use {mismatchedProject.name} for MCP</button> : null}
 		</section>
 		{visibleError ? <p className="conversion-error mcp-error" role="alert">{visibleError}</p> : null}
 		{status ? <ProjectRouting projects={projects} status={status} busy={busy} onSelect={project => { void changeProject(project, false); }} /> : null}
@@ -119,8 +146,8 @@ function AgentAccessPanel() {
 			<div className="mcp-section-heading"><span className="mcp-section-icon mcp-client-count" aria-hidden="true">{status.recentClients.length}</span><span><strong id="mcpClientsTitle">Recent clients</strong><small>Self-reported MCP activity for the current target.</small></span></div>
 			{status.recentClients.length ? <ul className="mcp-client-list">{status.recentClients.map(client => <li key={`${client.reportedClientName}-${client.reportedClientVersion ?? ""}`}><span><strong>{client.reportedClientName}{client.reportedClientVersion ? ` ${client.reportedClientVersion}` : ""}</strong><small>{client.protocolVersion}</small></span><time dateTime={client.lastSeenAt}>{relativeTime(client.lastSeenAt)}</time></li>)}</ul> : <p className="mcp-empty">No client has used MCP since this project was selected.</p>}
 		</section> : null}
-		<AgentConfigCard codexConfig={createCodexMcpConfig(endpoint)} claudeConfig={createClaudeMcpConfig(endpoint)} />
-		{status ? <details className="mcp-technical"><summary>Technical details</summary><dl><div><dt>Endpoint</dt><dd><code>{endpoint}</code></dd></div><div><dt>Server</dt><dd>{status.serverName} {status.serverVersion}</dd></div><div><dt>Protocol versions</dt><dd>{status.supportedProtocolEras.join(", ")}</dd></div></dl></details> : null}
+		<AgentSetup endpoint={endpoint} />
+		{status ? <details className="mcp-technical"><summary>Technical details</summary><dl><div><dt>Server</dt><dd>{status.serverName} {status.serverVersion}</dd></div><div><dt>Protocol versions</dt><dd>{status.supportedProtocolEras.join(", ")}</dd></div></dl></details> : null}
 		<McpRetargetDialog status={confirmation?.status ?? null} targetName={confirmation?.target.name ?? "project"} busy={busy} onCancel={() => setConfirmation(null)} onConfirm={() => { if (confirmation) void changeProject(confirmation.target, true); }} />
 	</>;
 }
