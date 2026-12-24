@@ -4,7 +4,7 @@ import { createAppRuntime } from "../src/app/app-runtime.ts";
 import { createCaptureController } from "../src/features/capture/capture-controller.ts";
 import type { ArchiveDataLayer } from "../src/data/archive-data-layer.ts";
 import type { Capture } from "../src/features/capture/capture-framing.ts";
-import { applicationStore } from "../src/shared/application-store.ts";
+import { applicationStore, selectToast } from "../src/shared/application-store.ts";
 
 function capture(id: string): Capture {
 	return {
@@ -31,6 +31,21 @@ test("does not expose a mutable archive-wide state or generic persistence API", 
 	assert.equal("persistState" in runtime, false);
 	await runtime.ready;
 	assert.equal(runtime.capture(), undefined);
+});
+
+test("keeps the newest toast visible for its full duration, even after a cancelled unload", t => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const runtime = createAppRuntime();
+
+	runtime.showToast("first message");
+	t.mock.timers.tick(2_000);
+	runtime.beginUnload();
+	runtime.showToast("newer message");
+	t.mock.timers.tick(2_599);
+	assert.deepEqual(applicationStore.select(selectToast), { message: "newer message", visible: true });
+
+	t.mock.timers.tick(1);
+	assert.deepEqual(applicationStore.select(selectToast), { message: "", visible: false });
 });
 
 test("hydrates the active capture through archive reads and named commands", async () => {

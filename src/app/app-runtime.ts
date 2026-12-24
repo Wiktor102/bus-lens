@@ -52,6 +52,7 @@ export function createAppRuntime(dependencies: AppRuntimeDependencies = {}): App
 	// so consumers keep one stable object without sharing Query arrays.
 	const ownedCaptures = new Map<string, Capture>();
 	let unloading = false;
+	let toastTimer: ReturnType<typeof setTimeout> | undefined;
 	const captureStatuses = new Map<string, CanonicalCaptureSummary["status"]>();
 	const activeCaptureWrites = new Map<string, Promise<unknown>>();
 	const writer = archive?.commands.recordingWriter;
@@ -165,8 +166,9 @@ export function createAppRuntime(dependencies: AppRuntimeDependencies = {}): App
 		setActiveCapture,
 		beginUnload: () => { unloading = true; },
 		showToast: (message: string) => {
+			clearTimeout(toastTimer);
 			applicationStore.send({ type: "toast/changed", state: { message, visible: true } });
-			setTimeout(() => applicationStore.send({ type: "toast/changed", state: { message: "", visible: false } }), 2_600);
+			toastTimer = setTimeout(() => applicationStore.send({ type: "toast/changed", state: { message: "", visible: false } }), 2_600);
 		},
 		captureWriter: writer,
 		isCanonicalCapture: captureId => getCaptureStorageStatus(captureId) === "canonical",
