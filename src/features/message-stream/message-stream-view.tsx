@@ -1,3 +1,4 @@
+import { useContextMenu } from "../../shared/use-context-menu.ts";
 import {
 	useCallback,
 	useEffect,
@@ -598,21 +599,7 @@ function MessageContextMenu({ state, onClose, mutationsDisabled }: {
 	onClose: (restoreFocus?: boolean) => void;
 	mutationsDisabled: boolean;
 }) {
-	const menuRef = useRef<HTMLDivElement>(null);
-	const positionRef = useRef({ left: 10, top: 10 });
-	const [position, setPosition] = useState({ left: 10, top: 10 });
-	positionRef.current = position;
-
-	useLayoutEffect(() => {
-		if (!state || !menuRef.current) return;
-		const edge = 10;
-		const bounds = menuRef.current.getBoundingClientRect();
-		const next = {
-			left: Math.max(edge, Math.min(state.clientX, window.innerWidth - bounds.width - edge)),
-			top: Math.max(edge, Math.min(state.clientY, window.innerHeight - bounds.height - edge))
-		};
-		if (next.left !== positionRef.current.left || next.top !== positionRef.current.top) setPosition(next);
-	}, [state]);
+	const { menuRef, position } = useContextMenu(state, onClose, "#messageContextMenu, #sectionContextMenu, #messageBody");
 
 	const actions = getMessageStreamActions();
 	const target = state?.kind === "message" ? state.target : undefined;
@@ -652,7 +639,7 @@ function MessageContextMenu({ state, onClose, mutationsDisabled }: {
 			id={state?.kind === "section" ? "sectionContextMenu" : "messageContextMenu"}
 			ref={menuRef}
 			className={`message-context-menu ${state ? "" : "hidden"}`.trim()}
-			style={{ left: position.left, top: position.top }}
+			style={position}
 			role="menu"
 			aria-label={state?.kind === "section" ? "Section actions" : "Message actions"}
 			aria-hidden={state ? "false" : "true"}
@@ -754,36 +741,6 @@ export function MessageStream({
 			return null;
 		});
 	}, []);
-
-	useEffect(() => {
-		if (!menuState) return;
-		const closeOnOutsideClick = (event: MouseEvent) => {
-			const menu = document.getElementById("messageContextMenu") || document.getElementById("sectionContextMenu");
-			if (!event.target || !menu?.contains(event.target as Node)) {
-				closeMenu();
-			}
-		};
-		const closeOnOutsideContextMenu = (event: MouseEvent) => {
-			const target = event.target instanceof Element ? event.target : null;
-			if (!target?.closest("#messageContextMenu, #sectionContextMenu, #messageBody")) {
-				closeMenu();
-			}
-		};
-		const closeOnEscape = (event: KeyboardEvent) => {
-			if (event.key === "Escape") closeMenu(true);
-		};
-		const closeOnResize = () => closeMenu();
-		document.addEventListener("click", closeOnOutsideClick);
-		document.addEventListener("contextmenu", closeOnOutsideContextMenu);
-		document.addEventListener("keydown", closeOnEscape);
-		window.addEventListener("resize", closeOnResize);
-		return () => {
-			document.removeEventListener("click", closeOnOutsideClick);
-			document.removeEventListener("contextmenu", closeOnOutsideContextMenu);
-			document.removeEventListener("keydown", closeOnEscape);
-			window.removeEventListener("resize", closeOnResize);
-		};
-	}, [closeMenu, menuState]);
 
 	const openContextMenu = (event: ReactMouseEvent<HTMLTableSectionElement>) => {
 		if (mutationsDisabled) return;
